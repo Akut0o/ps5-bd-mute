@@ -364,8 +364,7 @@ int game_detect(char *title_out, size_t title_len, char *seen, size_t seen_len) 
             if (title_is_game_id(info.title_id)) {
                 found = 1;
                 if (title_out && title_len && title_out[0] == '\0') {
-                    strncpy(title_out, info.title_id, title_len - 1);
-                    title_out[title_len - 1] = '\0';
+                    copy_trunc(title_out, title_len, info.title_id);
                 }
             }
         }

@@ -9,6 +9,7 @@
 #include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <time.h>
 
 #define BD_MUTE_VERSION          "2.0.0"
@@ -115,6 +116,16 @@ extern volatile sig_atomic_t g_running;
 extern pthread_mutex_t       g_state_mutex;
 extern config_t              g_config;
 extern runtime_t             g_runtime;
+
+static inline void copy_trunc(char *dst, size_t dst_len, const char *src) {
+    if (!dst || dst_len == 0)
+        return;
+    if (!src) {
+        dst[0] = '\0';
+        return;
+    }
+    snprintf(dst, dst_len, "%s", src);
+}
 
 /* log.c */
 int  log_init(void);

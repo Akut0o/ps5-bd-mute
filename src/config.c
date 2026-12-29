@@ -77,14 +77,12 @@ static void title_list_add(title_list_t *list, const char *id) {
 
     if (!list || !id || !id[0] || list->count >= MAX_TITLE_LIST)
         return;
-    strncpy(tmp, id, sizeof(tmp) - 1);
-    tmp[sizeof(tmp) - 1] = '\0';
+    copy_trunc(tmp, sizeof(tmp), id);
     for (i = 0; tmp[i]; i++)
         tmp[i] = (char)toupper((unsigned char)tmp[i]);
     if (title_list_contains(list, tmp))
         return;
-    strncpy(list->ids[list->count], tmp, TITLE_ID_LEN - 1);
-    list->ids[list->count][TITLE_ID_LEN - 1] = '\0';
+    copy_trunc(list->ids[list->count], TITLE_ID_LEN, tmp);
     list->count++;
 }
 
@@ -105,10 +103,10 @@ void config_defaults(config_t *cfg) {
     cfg->log_keep_files = 3;
     cfg->tcp_enable = 1;
     cfg->tcp_port = DEFAULT_TCP_PORT;
-    strncpy(cfg->tcp_bind, "0.0.0.0", sizeof(cfg->tcp_bind) - 1);
+    copy_trunc(cfg->tcp_bind, sizeof(cfg->tcp_bind), "0.0.0.0");
     cfg->http_enable = 0;
     cfg->http_port = DEFAULT_HTTP_PORT;
-    strncpy(cfg->http_bind, "0.0.0.0", sizeof(cfg->http_bind) - 1);
+    copy_trunc(cfg->http_bind, sizeof(cfg->http_bind), "0.0.0.0");
     cfg->poll_interval_sec = 1;
 }
 
@@ -220,15 +218,13 @@ static void apply_kv(config_t *cfg, const char *section, const char *key, const 
         else if (!strcasecmp(key, "tcp_port"))
             cfg->tcp_port = parse_int(val, cfg->tcp_port, 1, 65535);
         else if (!strcasecmp(key, "tcp_bind")) {
-            strncpy(cfg->tcp_bind, val, sizeof(cfg->tcp_bind) - 1);
-            cfg->tcp_bind[sizeof(cfg->tcp_bind) - 1] = '\0';
+            copy_trunc(cfg->tcp_bind, sizeof(cfg->tcp_bind), val);
         } else if (!strcasecmp(key, "http_enable"))
             cfg->http_enable = parse_bool(val, cfg->http_enable);
         else if (!strcasecmp(key, "http_port"))
             cfg->http_port = parse_int(val, cfg->http_port, 1, 65535);
         else if (!strcasecmp(key, "http_bind")) {
-            strncpy(cfg->http_bind, val, sizeof(cfg->http_bind) - 1);
-            cfg->http_bind[sizeof(cfg->http_bind) - 1] = '\0';
+            copy_trunc(cfg->http_bind, sizeof(cfg->http_bind), val);
         }
     }
 }
@@ -262,8 +258,7 @@ int config_load(config_t *cfg) {
                 char *end = strchr(line, ']');
                 if (end) {
                     *end = '\0';
-                    strncpy(section, line + 1, sizeof(section) - 1);
-                    section[sizeof(section) - 1] = '\0';
+                    copy_trunc(section, sizeof(section), line + 1);
                 }
                 continue;
             }

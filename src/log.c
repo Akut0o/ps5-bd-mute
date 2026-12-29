@@ -67,10 +67,9 @@ void log_set_level(log_level_t level) {
 void log_set_title(const char *title_id) {
     pthread_mutex_lock(&g_log_mutex);
     if (title_id && title_id[0]) {
-        strncpy(g_title, title_id, sizeof(g_title) - 1);
-        g_title[sizeof(g_title) - 1] = '\0';
+        copy_trunc(g_title, sizeof(g_title), title_id);
     } else {
-        strncpy(g_title, "-", sizeof(g_title));
+        copy_trunc(g_title, sizeof(g_title), "-");
     }
     pthread_mutex_unlock(&g_log_mutex);
 }
@@ -96,8 +95,7 @@ void log_msg(log_level_t level, const char *fmt, ...) {
     va_end(ap);
 
     pthread_mutex_lock(&g_log_mutex);
-    strncpy(title, g_title, sizeof(title) - 1);
-    title[sizeof(title) - 1] = '\0';
+    copy_trunc(title, sizeof(title), g_title);
     rotate_if_needed();
     f = fopen(LOG_PATH, "a");
     if (f) {

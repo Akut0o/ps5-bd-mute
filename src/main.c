@@ -71,8 +71,7 @@ static void set_runtime_observe(int game, const char *title, disc_state_t disc) 
     g_runtime.game_running = game;
     g_runtime.disc_state = disc;
     if (title && title[0]) {
-        strncpy(g_runtime.title_id, title, sizeof(g_runtime.title_id) - 1);
-        g_runtime.title_id[sizeof(g_runtime.title_id) - 1] = '\0';
+        copy_trunc(g_runtime.title_id, sizeof(g_runtime.title_id), title);
     } else {
         g_runtime.title_id[0] = '\0';
     }
@@ -115,7 +114,7 @@ int main(void) {
         daemon_lock_release();
         return 1;
     }
-    strncpy(g_runtime.firmware, fw_str, sizeof(g_runtime.firmware) - 1);
+    copy_trunc(g_runtime.firmware, sizeof(g_runtime.firmware), fw_str);
     log_msg(LOG_INFO, "firmware %s raw=0x%08x sdk=%s",
             fw_str, fw, BD_MUTE_SDK_LABEL);
 
