@@ -118,13 +118,19 @@ extern config_t              g_config;
 extern runtime_t             g_runtime;
 
 static inline void copy_trunc(char *dst, size_t dst_len, const char *src) {
+    size_t i = 0;
+
     if (!dst || dst_len == 0)
         return;
     if (!src) {
         dst[0] = '\0';
         return;
     }
-    snprintf(dst, dst_len, "%s", src);
+    while (i + 1 < dst_len && src[i] != '\0') {
+        dst[i] = src[i];
+        i++;
+    }
+    dst[i] = '\0';
 }
 
 /* log.c */
