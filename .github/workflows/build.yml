@@ -1,0 +1,47 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  payload:
+    runs-on: ubuntu-24.04
+    env:
+      PS5_PAYLOAD_SDK: /opt/ps5-payload-sdk
+      SDK_COMMIT: ca939c8d983adfce23df9d58d803695452424e3b
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18 llvm-18-dev xxd
+
+      - name: Install pinned PS5 payload SDK
+        run: |
+          git clone --filter=blob:none https://github.com/ps5-payload-dev/sdk.git /tmp/ps5-payload-sdk-src
+          git -C /tmp/ps5-payload-sdk-src checkout --detach "$SDK_COMMIT"
+          sudo make -C /tmp/ps5-payload-sdk-src DESTDIR="$PS5_PAYLOAD_SDK" clean install
+
+      - name: Host parser tests
+        run: make host-test
+
+      - name: Build payload
+        run: make clean all
+
+      - name: Checksums
+        run: |
+          sha256sum bd-mute.elf | tee bd-mute.elf.sha256
+          ls -l bd-mute.elf
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bd-mute-elf
+          path: |
+            bd-mute.elf
+            bd-mute.elf.sha256
+          if-no-files-found: error
