@@ -162,16 +162,52 @@ int platform_firmware_supported(uint32_t fw, char *out, size_t out_len) {
     return 0;
 }
 
-int bd_get_power(bd_state_t *out) {
+const char *bd_state_name(bd_state_t state) {
+    if (state == BD_ON)
+        return "on";
+    if (state == BD_OFF)
+        return "off";
+    return "unknown";
+}
+
+const char *disc_state_name(disc_state_t state) {
+    if (state == DISC_PRESENT)
+        return "present";
+    if (state == DISC_ABSENT)
+        return "absent";
+    return "unknown";
+}
+
+int bd_get_power_raw(uint8_t *raw) {
     uint8_t st = 0;
+    int rc;
 
     if (!g_bd_get)
         return -1;
-    if (g_bd_get(&st) != 0)
+    rc = g_bd_get(&st);
+    if (rc != 0) {
+        log_msg(LOG_INFO, "sceKernelIccGetBDPowerState failed rc=%d", rc);
         return -1;
-    /* Observed homebrew convention: 0 = off, non-zero = on. */
+    }
+    if (raw)
+        *raw = st;
+    return 0;
+}
+
+int bd_get_power(bd_state_t *out) {
+    uint8_t st = 0;
+
+    if (bd_get_power_raw(&st) != 0)
+        return -1;
+    /* Homebrew convention used by ps5-hwinfo: 0 = off, non-zero = on.
+     * The state machine does not trust this getter; v1 never read it. */
     if (out)
         *out = st ? BD_ON : BD_OFF;
+    pthread_mutex_lock(&g_state_mutex);
+    g_runtime.bd_getter_raw = st;
+    g_runtime.bd_getter = st ? BD_ON : BD_OFF;
+    g_runtime.bd_getter_ok = 1;
+    pthread_mutex_unlock(&g_state_mutex);
     return 0;
 }
 
@@ -182,24 +218,29 @@ int bd_set_power(int on) {
     if (!g_bd_ctrl)
         return -1;
     ret = g_bd_ctrl(on ? 1 : 0);
+    log_msg(LOG_INFO, "sceKernelIccControlBDPowerState(%d) rc=%d", on ? 1 : 0, ret);
     if (ret != 0) {
         log_msg(LOG_ERROR, "sceKernelIccControlBDPowerState(%d) failed code=%d",
                 on ? 1 : 0, ret);
         return ret;
     }
+    /* v1 treated a zero return as success and remembered the command.
+     * Do not let the getter rewrite that command: a wrong polarity would
+     * make the daemon believe the drive is already off and skip mute. */
+    pthread_mutex_lock(&g_state_mutex);
+    g_runtime.bd_state = on ? BD_ON : BD_OFF;
+    pthread_mutex_unlock(&g_state_mutex);
     if (bd_get_power(&actual) == 0) {
-        pthread_mutex_lock(&g_state_mutex);
-        g_runtime.bd_state = actual;
-        pthread_mutex_unlock(&g_state_mutex);
+        log_msg(LOG_INFO, "BD getter after set(%s): raw=%u interpreted=%s",
+                on ? "ON" : "OFF",
+                (unsigned)g_runtime.bd_getter_raw,
+                bd_state_name(actual));
         if ((on && actual != BD_ON) || (!on && actual != BD_OFF)) {
-            log_msg(LOG_WARN, "BD power getter disagrees after set(%s): getter=%s",
-                    on ? "ON" : "OFF",
-                    actual == BD_ON ? "ON" : (actual == BD_OFF ? "OFF" : "unknown"));
+            log_msg(LOG_WARN, "BD getter disagrees after set(%s); keeping commanded state",
+                    on ? "ON" : "OFF");
         }
     } else {
-        pthread_mutex_lock(&g_state_mutex);
-        g_runtime.bd_state = on ? BD_ON : BD_OFF;
-        pthread_mutex_unlock(&g_state_mutex);
+        log_msg(LOG_INFO, "BD getter unavailable after set(%s)", on ? "ON" : "OFF");
     }
     log_action(on ? "BD_ON" : "BD_OFF", "drive power updated");
     return 0;
@@ -211,13 +252,14 @@ int bd_restore_on_best_effort(void) {
     return g_bd_ctrl(1);
 }
 
-static int mount_has_disc_files(void) {
+/* 1 = files present, 0 = directory readable and empty, -1 = not readable. */
+static int mount_disc_status(void) {
     DIR *dir = opendir("/mnt/disc");
     struct dirent *ent;
     int has = 0;
 
     if (!dir)
-        return 0;
+        return -1;
     while ((ent = readdir(dir)) != NULL) {
         if (ent->d_name[0] == '.' &&
             (ent->d_name[1] == '\0' ||
@@ -262,33 +304,63 @@ static void read_disc_title(char *out, size_t out_len) {
     }
 }
 
-disc_state_t disc_probe(char *disc_title, size_t disc_title_len) {
+static void set_method(char *method, size_t method_len, const char *text) {
+    if (method && method_len)
+        copy_trunc(method, method_len, text);
+}
+
+disc_state_t disc_probe_detail(char *disc_title, size_t disc_title_len,
+                               char *method, size_t method_len) {
     int fd;
+    int open_errno;
+    int ioctl_errno;
+    int mount_status;
     struct ioc_toc_header toc;
-    bd_state_t power = BD_UNKNOWN;
+    bd_state_t commanded = BD_UNKNOWN;
+    char buf[96];
 
     if (disc_title && disc_title_len)
         disc_title[0] = '\0';
+    set_method(method, method_len, "unset");
 
-    if (mount_has_disc_files()) {
+    mount_status = mount_disc_status();
+    if (mount_status > 0) {
         read_disc_title(disc_title, disc_title_len);
+        set_method(method, method_len, "mnt-disc-files");
         return DISC_PRESENT;
     }
 
-    /* If we already powered the drive down, a failed ioctl is expected. */
+    /* After we commanded the drive off, a failed device query is expected.
+     * /mnt/disc was already checked above, so an empty mount means absent. */
     pthread_mutex_lock(&g_state_mutex);
-    power = g_runtime.bd_state;
+    commanded = g_runtime.bd_state;
     pthread_mutex_unlock(&g_state_mutex);
-    if (power == BD_OFF)
+    if (commanded == BD_OFF) {
+        set_method(method, method_len, "drive-off-mnt-empty");
         return DISC_ABSENT;
+    }
 
     fd = open("/dev/cd0", O_RDONLY | O_NONBLOCK);
     if (fd < 0) {
-        if (errno == ENOENT)
+        open_errno = errno;
+        snprintf(buf, sizeof(buf), "cd0-open-errno-%d", open_errno);
+        set_method(method, method_len, buf);
+        if (open_errno == ENOENT || open_errno == ENXIO || open_errno == ENODEV)
             return DISC_ABSENT;
-        if (errno == ENXIO || errno == ENODEV)
+        if (open_errno == EBUSY) {
+            set_method(method, method_len, "cd0-open-ebusy");
+            return DISC_PRESENT;
+        }
+        /* v2.0.0 treated this as DISC_UNKNOWN, and the mute guard treated
+         * unknown as a disc. A digital game with an empty tray then never
+         * muted. If /mnt/disc is readable and empty, the tray is empty. */
+        if (mount_status == 0) {
+            log_msg(LOG_WARN, "open(/dev/cd0) errno=%d; /mnt/disc readable and empty, treating disc as absent",
+                    open_errno);
             return DISC_ABSENT;
-        log_msg(LOG_DEBUG, "open(/dev/cd0) failed errno=%d", errno);
+        }
+        log_msg(LOG_WARN, "open(/dev/cd0) errno=%d and /mnt/disc unreadable; disc state unknown",
+                open_errno);
         return DISC_UNKNOWN;
     }
 
@@ -296,15 +368,31 @@ disc_state_t disc_probe(char *disc_title, size_t disc_title_len) {
     if (ioctl(fd, CDIOREADTOCHEADER, &toc) == 0) {
         close(fd);
         read_disc_title(disc_title, disc_title_len);
+        set_method(method, method_len, "cd0-toc");
         return DISC_PRESENT;
     }
-    if (errno == ENXIO || errno == ENODEV || errno == EIO) {
-        close(fd);
+    ioctl_errno = errno;
+    close(fd);
+    snprintf(buf, sizeof(buf), "cd0-toc-errno-%d", ioctl_errno);
+    set_method(method, method_len, buf);
+    if (ioctl_errno == ENXIO || ioctl_errno == ENODEV || ioctl_errno == EIO)
+        return DISC_ABSENT;
+    if (ioctl_errno == EBUSY) {
+        set_method(method, method_len, "cd0-toc-ebusy");
+        return DISC_PRESENT;
+    }
+    if (mount_status == 0) {
+        log_msg(LOG_WARN, "CDIOREADTOCHEADER errno=%d; /mnt/disc readable and empty, treating disc as absent",
+                ioctl_errno);
         return DISC_ABSENT;
     }
-    log_msg(LOG_DEBUG, "CDIOREADTOCHEADER failed errno=%d", errno);
-    close(fd);
+    log_msg(LOG_WARN, "CDIOREADTOCHEADER errno=%d and /mnt/disc unreadable; disc state unknown",
+            ioctl_errno);
     return DISC_UNKNOWN;
+}
+
+disc_state_t disc_probe(char *disc_title, size_t disc_title_len) {
+    return disc_probe_detail(disc_title, disc_title_len, NULL, 0);
 }
 
 int game_detect(char *title_out, size_t title_len, char *seen, size_t seen_len) {
@@ -322,8 +410,11 @@ int game_detect(char *title_out, size_t title_len, char *seen, size_t seen_len) 
 
     if (!g_appinfo)
         return 0;
-    if (sysctl(mib, 4, NULL, &buf_size, NULL, 0) || buf_size == 0)
+    if (sysctl(mib, 4, NULL, &buf_size, NULL, 0) || buf_size == 0) {
+        log_msg(LOG_WARN, "game_detect sysctl size query failed errno=%d size=%zu",
+                errno, buf_size);
         return 0;
+    }
 
     buf = malloc(buf_size);
     if (!buf) {

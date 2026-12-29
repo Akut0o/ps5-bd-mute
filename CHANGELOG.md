@@ -1,5 +1,21 @@
 # Changelog
 
+## v2.0.1 — 2026-12-29
+
+Hardware report on firmware 13.42: the payload started, but a game never
+muted the drive.
+
+- Disc query failures no longer count as "disc present" when `/mnt/disc` is
+  readable and empty. v2.0.0 treated that unknown state as a disc and skipped
+  mute forever.
+- The mute state machine follows the last successful
+  `sceKernelIccControlBDPowerState` command, matching v1. The getter is logged
+  and is not allowed to mark the drive already off.
+- A stuck `force_on` flag is cleared once the drive is on, so auto-mute can
+  run again.
+- Every decision is logged at info level. A skip reason is toasted once per
+  reason change, unless silent mode is on.
+
 ## v2.0.0 — 2026-12-29
 
 SDK migration, safety fixes, and daemon features. This release has been built

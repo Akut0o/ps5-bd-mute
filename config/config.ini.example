@@ -1,4 +1,4 @@
-# PS5 BD-Mute v2.0.0 configuration
+# PS5 BD-Mute v2.0.1 configuration
 # Copy to /data/bd-mute/config.ini on the console.
 # The daemon writes this default file on first start if it is missing.
 

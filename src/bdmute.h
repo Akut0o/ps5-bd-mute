@@ -12,7 +12,7 @@
 #include <stdio.h>
 #include <time.h>
 
-#define BD_MUTE_VERSION          "2.0.0"
+#define BD_MUTE_VERSION          "2.0.1"
 #define BD_MUTE_SDK_COMMIT       "ca939c8d983adfce23df9d58d803695452424e3b"
 #define BD_MUTE_SDK_LABEL        "ps5-payload-sdk master ca939c8 (post-v0.50, 14.42 offsets)"
 
@@ -101,7 +101,10 @@ typedef struct {
     int         paused;
     int         force_off;
     int         force_on;
-    bd_state_t  bd_state;
+    bd_state_t  bd_state;       /* last successful command; state machine uses this */
+    bd_state_t  bd_getter;      /* last getter reading, diagnostic only */
+    uint8_t     bd_getter_raw;
+    int         bd_getter_ok;
     disc_state_t disc_state;
     int         game_running;
     char        title_id[TITLE_ID_LEN];
@@ -155,8 +158,13 @@ int  platform_firmware_supported(uint32_t fw, char *out, size_t out_len);
 uint32_t platform_read_firmware(void);
 int  bd_set_power(int on);
 int  bd_get_power(bd_state_t *out);
+int  bd_get_power_raw(uint8_t *raw);
 int  bd_restore_on_best_effort(void);
 disc_state_t disc_probe(char *disc_title, size_t disc_title_len);
+disc_state_t disc_probe_detail(char *disc_title, size_t disc_title_len,
+                               char *method, size_t method_len);
+const char *disc_state_name(disc_state_t state);
+const char *bd_state_name(bd_state_t state);
 int  game_detect(char *title_out, size_t title_len, char *seen, size_t seen_len);
 int  rest_watch_init(void);
 int  rest_is_suspending(void);

@@ -9,7 +9,7 @@ down while a **digital** game is running, then turns the drive back on when the
 game exits. The goal is less drive noise and lower idle power on a disc-model
 console.
 
-**Current version: v2.0.0**
+**Current version: v2.0.1**
 
 This tree builds. It has **not** been run on a PS5 in this change. Treat every
 firmware row below as *expected from the SDK*, not as hardware-verified.
@@ -111,7 +111,7 @@ Important keys:
 | `auto_mute` | `1` | Master switch for automatic mute |
 | `delay_after_game_start_sec` | `15` | Wait after a game appears before mute |
 | `idle_timer_sec` | `0` | Optional home-screen mute. `0` disables it |
-| `never_mute_if_disc` | `1` | Keep the drive on while a disc is present or unknown |
+| `never_mute_if_disc` | `1` | Keep the drive on while a disc is present. Unknown blocks mute only when both `/mnt/disc` and `/dev/cd0` cannot be read |
 | `allow_mute_with_disc` | `0` | Override. Leave off unless you accept the crash risk |
 | `whitelist_mode` | `0` | If `1`, only `[whitelist]` titles can trigger mute |
 | `silent` | `0` | `1` disables toasts |
@@ -236,6 +236,10 @@ back on.
 
 Each line has a timestamp, level, current title ID, and message. When the file
 passes `max_kb`, it rotates to `bd-mute.log.1` … `bd-mute.log.N`.
+
+v2.0.1 writes an info line for every mute decision: title ID, disc state and
+how it was determined, delay, commanded drive state, getter raw value, and the
+reason mute was skipped. Send this file after a hardware test.
 
 Set `debug = 1` in `config.ini` for extra poll details.
 

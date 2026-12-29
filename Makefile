@@ -1,4 +1,4 @@
-# PS5 BD-Mute v2.0.0
+# PS5 BD-Mute v2.0.1
 # Pinned SDK: ps5-payload-dev/sdk ca939c8d983adfce23df9d58d803695452424e3b
 # See README.md and scripts/install-sdk.sh
 
