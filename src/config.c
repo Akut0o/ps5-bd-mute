@@ -92,8 +92,9 @@ void config_defaults(config_t *cfg) {
     cfg->delay_after_game_start_sec = 15;
     cfg->idle_timer_sec = 0;
     cfg->restore_debounce_sec = 2;
-    cfg->never_mute_if_disc = 1;
-    cfg->allow_mute_with_disc = 0;
+    cfg->never_mute_if_disc = 0;
+    cfg->allow_mute_with_disc = 1;
+    cfg->disc_guard = DISC_GUARD_OFF;
     cfg->whitelist_mode = 0;
     cfg->silent = 0;
     cfg->debug = 0;
@@ -133,8 +134,10 @@ static void write_default_config(void) {
             "delay_after_game_start_sec = 15\n"
             "idle_timer_sec = 0\n"
             "restore_debounce_sec = 2\n"
-            "never_mute_if_disc = 1\n"
-            "allow_mute_with_disc = 0\n"
+            "disc_guard = off\n"
+            "# disc_guard=off is the default and matches v1: mute after the delay\n"
+            "# even when a disc game is running. Use title or strict only for a\n"
+            "# game that keeps reading the disc. A blacklist entry does the same.\n"
             "whitelist_mode = 0\n"
             "boot_mute = 0\n"
             "keep_off_when_idle = 0\n"
@@ -194,6 +197,14 @@ static void apply_kv(config_t *cfg, const char *section, const char *key, const 
             cfg->never_mute_if_disc = parse_bool(val, cfg->never_mute_if_disc);
         else if (!strcasecmp(key, "allow_mute_with_disc"))
             cfg->allow_mute_with_disc = parse_bool(val, cfg->allow_mute_with_disc);
+        else if (!strcasecmp(key, "disc_guard")) {
+            if (!strcasecmp(val, "off") || !strcasecmp(val, "0"))
+                cfg->disc_guard = DISC_GUARD_OFF;
+            else if (!strcasecmp(val, "strict"))
+                cfg->disc_guard = DISC_GUARD_STRICT;
+            else
+                cfg->disc_guard = DISC_GUARD_TITLE;
+        }
         else if (!strcasecmp(key, "whitelist_mode"))
             cfg->whitelist_mode = parse_bool(val, cfg->whitelist_mode);
         else if (!strcasecmp(key, "boot_mute"))
@@ -290,9 +301,8 @@ int config_load(config_t *cfg) {
         cfg->keep_off_when_idle = 1;
     }
 
-    if (cfg->allow_mute_with_disc)
-        cfg->never_mute_if_disc = 0;
-
+    /* Missing disc_guard keeps the v1 default: mute even if a disc is in.
+     * title/strict apply only when the config sets disc_guard explicitly. */
     (void)wrote_default;
     return 0;
 }

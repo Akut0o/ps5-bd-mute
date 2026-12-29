@@ -22,8 +22,32 @@ int main(void) {
 
     config_defaults(&cfg);
     expect(cfg.auto_mute == 1, "default auto_mute");
-    expect(cfg.never_mute_if_disc == 1, "default disc guard");
-    expect(cfg.allow_mute_with_disc == 0, "default disc override off");
+    expect(cfg.disc_guard == DISC_GUARD_OFF, "default disc_guard is off, like v1");
+    expect(cfg.allow_mute_with_disc == 1, "default allows mute with a disc");
+
+    {
+        disc_info_t disc;
+        memset(&disc, 0, sizeof(disc));
+        disc.state = DISC_PRESENT;
+        disc.media_confirmed = 0;
+        copy_trunc(disc.title, sizeof(disc.title), "CUSA00001");
+        expect(!disc_guard_blocks(DISC_GUARD_TITLE, &disc, "PPSA07925"),
+               "title guard allows a different installed game");
+        expect(disc_guard_blocks(DISC_GUARD_TITLE, &disc, "CUSA00001"),
+               "title guard blocks the disc game");
+        expect(disc_guard_blocks(DISC_GUARD_STRICT, &disc, "PPSA07925"),
+               "strict guard blocks any present disc");
+        expect(!disc_guard_blocks(DISC_GUARD_OFF, &disc, "CUSA00001"),
+               "off guard never blocks");
+        disc.title[0] = '\0';
+        disc.media_confirmed = 1;
+        expect(disc_guard_blocks(DISC_GUARD_TITLE, &disc, "PPSA07925"),
+               "title guard blocks an unidentified confirmed disc");
+        disc.media_confirmed = 0;
+        disc.state = DISC_PRESENT;
+        expect(!disc_guard_blocks(DISC_GUARD_TITLE, &disc, "PPSA07925"),
+               "title guard ignores unidentified mount files");
+    }
     expect(cfg.http_enable == 0, "HTTP off by default");
     expect(cfg.tcp_port == 9033, "legacy TCP port");
     expect(cfg.http_port == 9034, "HTTP port");

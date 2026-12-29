@@ -5,35 +5,36 @@
 # PS5 BD-Mute Daemon
 
 A background payload for jailbroken PS5 consoles that powers the Blu-ray drive
-down while a **digital** game is running, then turns the drive back on when the
-game exits. The goal is less drive noise and lower idle power on a disc-model
-console.
+down while a game is running, including a disc game, then turns the drive back
+on when the game exits. The goal is less drive noise and lower idle power on a
+disc-model console.
 
-**Current version: v2.0.1**
+**Current version: v2.0.2**
 
 This tree builds. It has **not** been run on a PS5 in this change. Treat every
 firmware row below as *expected from the SDK*, not as hardware-verified.
 
 ## Why this exists
 
-Some disc installs still need the original disc in the drive to launch. Leaving
-the drive spinning for a whole session is noisy. BD-Mute watches running title
-IDs and the optical drive, and only cuts drive power when that looks safe.
+Some disc games only need the disc in the drive to start. After that, the drive
+can spin down and the console gets quieter. That is the intended use, and it is
+what v1 did.
 
-v2 changes the default: **if a disc is inserted, the drive stays on**. That is
-intentional. Powering the drive down under a disc-backed game can crash the
-title.
+The default `disc_guard = off` keeps that behaviour: after the start delay, the
+drive is muted whether or not a disc is inserted. `title` and `strict` are
+opt-in guards for a game that keeps reading the disc. A blacklist entry does
+the same for one title.
 
 ## Features
 
 - Automatic mute for running `CUSA` / `PPSA` titles, with a configurable delay
   after game start.
-- Disc guard: never auto-mute when a disc is present, when disc state cannot be
-  confirmed, or when the running title matches the inserted disc.
+- Default mute works for disc games, matching v1. Optional `disc_guard` values
+  `title` and `strict` can keep the drive on for titles that still read the disc.
 - Per-title blacklist and whitelist in `/data/bd-mute/config.ini`.
 - Firmware check at start, with a log line and toast when `main()` is reached.
-- Drive restore on game exit, disc insert, rest/suspend, daemon stop, and crash
-  signals.
+- Drive restore on game exit, rest/suspend, daemon stop, and crash signals, so
+  the next disc game can start.
 - Optional idle timer for the home screen (off by default).
 - PS5 toast notifications, with a silent mode.
 - Leveled log file with timestamp, title ID, action, and rotation.
@@ -78,11 +79,10 @@ community 14.00/14.10 experiment exists and is not treated as supported here.
 Especially on a fat PS5 with a disc drive, and especially on 14.xx:
 
 1. Payload starts from elfldr / the autoloader you actually use.
-2. Digital game: drive powers down after the configured delay, and comes back
-   on at the home screen.
-3. Disc inserted, including a disc-required install: drive stays on, game does
-   not crash.
-4. Insert a disc while the drive is muted: drive comes back on.
+2. Disc game such as PPSA07925: after the delay the drive powers down, and it
+   comes back on when the game exits so the next disc game can start.
+3. With `disc_guard = title` or `strict`, a problem title can keep the drive on.
+4. Rest mode and daemon stop turn the drive back on.
 5. Rest mode and wake: drive is on before suspend, and still usable after wake.
 6. `kill` / TCP `QUIT`: drive is on afterwards.
 7. Second launch is refused by the lock file.
@@ -111,8 +111,7 @@ Important keys:
 | `auto_mute` | `1` | Master switch for automatic mute |
 | `delay_after_game_start_sec` | `15` | Wait after a game appears before mute |
 | `idle_timer_sec` | `0` | Optional home-screen mute. `0` disables it |
-| `never_mute_if_disc` | `1` | Keep the drive on while a disc is present. Unknown blocks mute only when both `/mnt/disc` and `/dev/cd0` cannot be read |
-| `allow_mute_with_disc` | `0` | Override. Leave off unless you accept the crash risk |
+| `disc_guard` | `off` | `off` mutes after the delay even for a disc game, like v1. `title` and `strict` are opt-in for games that keep reading the disc |
 | `whitelist_mode` | `0` | If `1`, only `[whitelist]` titles can trigger mute |
 | `silent` | `0` | `1` disables toasts |
 | `debug` | `0` | `1` enables debug log lines |
@@ -125,8 +124,9 @@ Important keys:
 v1 files still work:
 
 - `/data/bd_mute_exclude.txt` is merged into the blacklist.
-- `/data/bd_mute_enabled` turns on `boot_mute` and `keep_off_when_idle`. Disc
-  presence still restores the drive.
+- `/data/bd_mute_enabled` turns on `boot_mute` and `keep_off_when_idle`.
+- An older config that only has `never_mute_if_disc` / `allow_mute_with_disc`
+  is treated as `disc_guard = off` unless `disc_guard` is set.
 
 Reload after editing:
 
@@ -148,7 +148,7 @@ it. Change `tcp_bind` if you want a tighter bind.
 | `TOGGLE` | Switch automatic mute |
 | `STATUS` | Current state |
 | `BD_ON` | Force drive power on |
-| `BD_OFF` | Force drive power off, refused while a disc is present unless `allow_mute_with_disc=1` |
+| `BD_OFF` | Force drive power off. Refused only when `disc_guard` is `title` or `strict` and that guard matches |
 | `RELOAD` | Reload `/data/bd-mute/config.ini` |
 | `QUIT` | Restore the drive and stop |
 
@@ -258,7 +258,7 @@ Ambient: ________
 | Home screen, BD-Mute idle timer fired | _TBD_ | _TBD_ | |
 | Digital game, drive muted | _TBD_ | _TBD_ | |
 | Digital game, drive left on | _TBD_ | _TBD_ | |
-| Disc inserted, game running, drive kept on | _TBD_ | _TBD_ | |
+| Disc game running, drive muted | _TBD_ | _TBD_ | |
 
 ## Build
 
@@ -279,9 +279,9 @@ The Makefile pins SDK commit `ca939c8d983adfce23df9d58d803695452424e3b`.
 
 - After the drive comes back on, the disc icon can stay on screen for a few
   minutes until the system refreshes optical status.
-- Disc detection while the drive is already powered down is best-effort
-  (`/mnt/disc` only). That is why the default policy refuses to mute with a
-  disc inserted in the first place.
+- Default `disc_guard = off` mutes while a disc game is running. If a specific
+  title keeps reading the disc, set `disc_guard = title` or add that title to
+  the blacklist.
 - Rest-mode event-flag bits are taken from public homebrew practice on older
   firmwares. They are **not** verified on 14.xx. If the flags cannot be read,
   the daemon fails open and still restores the drive on exit.

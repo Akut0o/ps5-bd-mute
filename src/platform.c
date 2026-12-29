@@ -272,127 +272,199 @@ static int mount_disc_status(void) {
     return has;
 }
 
-static void read_disc_title(char *out, size_t out_len) {
-    FILE *f;
-    char buf[2048];
+static int extract_title_id(const char *buf, size_t n, char *out, size_t out_len) {
+    size_t i;
+
+    if (!buf || !out || out_len < 10)
+        return 0;
+    for (i = 0; i + 9 <= n; i++) {
+        if ((buf[i] == 'P' && buf[i + 1] == 'P' && buf[i + 2] == 'S' && buf[i + 3] == 'A') ||
+            (buf[i] == 'C' && buf[i + 1] == 'U' && buf[i + 2] == 'S' && buf[i + 3] == 'A')) {
+            size_t k = 0;
+            while (k + 1 < out_len && i + k < n &&
+                   ((buf[i + k] >= 'A' && buf[i + k] <= 'Z') ||
+                    (buf[i + k] >= '0' && buf[i + k] <= '9'))) {
+                out[k] = buf[i + k];
+                k++;
+            }
+            out[k] = '\0';
+            if (k >= 9)
+                return 1;
+        }
+    }
+    return 0;
+}
+
+static int read_title_from_file(const char *path, char *out, size_t out_len) {
+    FILE *f = fopen(path, "r");
+    char buf[4096];
     size_t n;
-    char *p;
+
+    if (!f)
+        return 0;
+    n = fread(buf, 1, sizeof(buf), f);
+    fclose(f);
+    return extract_title_id(buf, n, out, out_len);
+}
+
+static void read_disc_title(char *out, size_t out_len) {
+    DIR *dir;
+    struct dirent *ent;
 
     if (!out || out_len == 0)
         return;
     out[0] = '\0';
 
-    f = fopen("/mnt/disc/bd/param.json", "r");
-    if (f) {
-        n = fread(buf, 1, sizeof(buf) - 1, f);
-        fclose(f);
-        buf[n] = '\0';
-        p = strstr(buf, "PPSA");
-        if (!p)
-            p = strstr(buf, "CUSA");
-        if (p) {
-            size_t i = 0;
-            while (i + 1 < out_len && p[i] &&
-                   ((p[i] >= 'A' && p[i] <= 'Z') ||
-                    (p[i] >= '0' && p[i] <= '9'))) {
-                out[i] = p[i];
-                i++;
-            }
-            out[i] = '\0';
-            return;
+    if (read_title_from_file("/mnt/disc/bd/param.json", out, out_len))
+        return;
+    if (read_title_from_file("/mnt/disc/bd/param.sfo", out, out_len))
+        return;
+    if (read_title_from_file("/mnt/disc/sce_sys/param.sfo", out, out_len))
+        return;
+
+    dir = opendir("/mnt/disc/app");
+    if (!dir)
+        dir = opendir("/mnt/disc");
+    if (!dir)
+        return;
+    while ((ent = readdir(dir)) != NULL) {
+        if (title_is_game_id(ent->d_name) && strlen(ent->d_name) >= 9) {
+            copy_trunc(out, out_len, ent->d_name);
+            break;
         }
     }
+    closedir(dir);
 }
 
-static void set_method(char *method, size_t method_len, const char *text) {
-    if (method && method_len)
-        copy_trunc(method, method_len, text);
+static void log_mnt_disc_names(void) {
+    DIR *dir = opendir("/mnt/disc");
+    struct dirent *ent;
+    char names[192];
+    int count = 0;
+
+    names[0] = '\0';
+    if (!dir) {
+        log_msg(LOG_INFO, "/mnt/disc is not readable");
+        return;
+    }
+    while ((ent = readdir(dir)) != NULL && count < 8) {
+        if (ent->d_name[0] == '.')
+            continue;
+        if (names[0])
+            strncat(names, ",", sizeof(names) - strlen(names) - 1);
+        strncat(names, ent->d_name, sizeof(names) - strlen(names) - 1);
+        count++;
+    }
+    closedir(dir);
+    log_msg(LOG_INFO, "/mnt/disc entries: %s", names[0] ? names : "(empty)");
 }
 
-disc_state_t disc_probe_detail(char *disc_title, size_t disc_title_len,
-                               char *method, size_t method_len) {
+void disc_probe_info(disc_info_t *info) {
     int fd;
-    int open_errno;
-    int ioctl_errno;
+    int open_errno = 0;
+    int ioctl_errno = 0;
     int mount_status;
     struct ioc_toc_header toc;
     bd_state_t commanded = BD_UNKNOWN;
-    char buf[96];
 
-    if (disc_title && disc_title_len)
-        disc_title[0] = '\0';
-    set_method(method, method_len, "unset");
+    if (!info)
+        return;
+    memset(info, 0, sizeof(*info));
+    info->state = DISC_UNKNOWN;
+    copy_trunc(info->method, sizeof(info->method), "unset");
 
     mount_status = mount_disc_status();
-    if (mount_status > 0) {
-        read_disc_title(disc_title, disc_title_len);
-        set_method(method, method_len, "mnt-disc-files");
-        return DISC_PRESENT;
-    }
 
-    /* After we commanded the drive off, a failed device query is expected.
-     * /mnt/disc was already checked above, so an empty mount means absent. */
     pthread_mutex_lock(&g_state_mutex);
     commanded = g_runtime.bd_state;
     pthread_mutex_unlock(&g_state_mutex);
-    if (commanded == BD_OFF) {
-        set_method(method, method_len, "drive-off-mnt-empty");
-        return DISC_ABSENT;
+
+    /* Prefer the drive itself. /mnt/disc can keep files after eject, and the
+     * 13.42 log showed mnt-disc-files while a different title was running. */
+    if (commanded != BD_OFF) {
+        fd = open("/dev/cd0", O_RDONLY | O_NONBLOCK);
+        if (fd >= 0) {
+            memset(&toc, 0, sizeof(toc));
+            if (ioctl(fd, CDIOREADTOCHEADER, &toc) == 0) {
+                close(fd);
+                info->state = DISC_PRESENT;
+                info->media_confirmed = 1;
+                copy_trunc(info->method, sizeof(info->method), "cd0-toc");
+                read_disc_title(info->title, sizeof(info->title));
+                return;
+            }
+            ioctl_errno = errno;
+            close(fd);
+            if (ioctl_errno == ENXIO || ioctl_errno == ENODEV || ioctl_errno == EIO) {
+                info->state = DISC_ABSENT;
+                info->media_confirmed = 0;
+                if (mount_status > 0) {
+                    copy_trunc(info->method, sizeof(info->method), "cd0-no-media-stale-mnt");
+                    log_mnt_disc_names();
+                } else {
+                    copy_trunc(info->method, sizeof(info->method), "cd0-no-media");
+                }
+                return;
+            }
+            if (ioctl_errno == EBUSY) {
+                info->state = DISC_PRESENT;
+                info->media_confirmed = 1;
+                copy_trunc(info->method, sizeof(info->method), "cd0-toc-ebusy");
+                read_disc_title(info->title, sizeof(info->title));
+                return;
+            }
+        } else {
+            open_errno = errno;
+            if (open_errno == ENOENT || open_errno == ENXIO || open_errno == ENODEV) {
+                info->state = DISC_ABSENT;
+                snprintf(info->method, sizeof(info->method), "cd0-open-errno-%d", open_errno);
+                return;
+            }
+            if (open_errno == EBUSY) {
+                info->state = DISC_PRESENT;
+                info->media_confirmed = 1;
+                copy_trunc(info->method, sizeof(info->method), "cd0-open-ebusy");
+                read_disc_title(info->title, sizeof(info->title));
+                return;
+            }
+        }
     }
 
-    fd = open("/dev/cd0", O_RDONLY | O_NONBLOCK);
-    if (fd < 0) {
-        open_errno = errno;
-        snprintf(buf, sizeof(buf), "cd0-open-errno-%d", open_errno);
-        set_method(method, method_len, buf);
-        if (open_errno == ENOENT || open_errno == ENXIO || open_errno == ENODEV)
-            return DISC_ABSENT;
-        if (open_errno == EBUSY) {
-            set_method(method, method_len, "cd0-open-ebusy");
-            return DISC_PRESENT;
-        }
-        /* v2.0.0 treated this as DISC_UNKNOWN, and the mute guard treated
-         * unknown as a disc. A digital game with an empty tray then never
-         * muted. If /mnt/disc is readable and empty, the tray is empty. */
-        if (mount_status == 0) {
-            log_msg(LOG_WARN, "open(/dev/cd0) errno=%d; /mnt/disc readable and empty, treating disc as absent",
-                    open_errno);
-            return DISC_ABSENT;
-        }
-        log_msg(LOG_WARN, "open(/dev/cd0) errno=%d and /mnt/disc unreadable; disc state unknown",
-                open_errno);
-        return DISC_UNKNOWN;
+    /* Drive query unavailable, or drive is powered down. Use the mount only
+     * as a title source. Files alone are not treated as confirmed media. */
+    read_disc_title(info->title, sizeof(info->title));
+    if (info->title[0]) {
+        info->state = DISC_PRESENT;
+        info->media_confirmed = 0;
+        copy_trunc(info->method, sizeof(info->method),
+                   commanded == BD_OFF ? "drive-off-mnt-title" : "mnt-title");
+        return;
     }
-
-    memset(&toc, 0, sizeof(toc));
-    if (ioctl(fd, CDIOREADTOCHEADER, &toc) == 0) {
-        close(fd);
-        read_disc_title(disc_title, disc_title_len);
-        set_method(method, method_len, "cd0-toc");
-        return DISC_PRESENT;
+    if (mount_status > 0) {
+        info->state = DISC_PRESENT;
+        info->media_confirmed = 0;
+        copy_trunc(info->method, sizeof(info->method), "mnt-disc-files");
+        log_mnt_disc_names();
+        return;
     }
-    ioctl_errno = errno;
-    close(fd);
-    snprintf(buf, sizeof(buf), "cd0-toc-errno-%d", ioctl_errno);
-    set_method(method, method_len, buf);
-    if (ioctl_errno == ENXIO || ioctl_errno == ENODEV || ioctl_errno == EIO)
-        return DISC_ABSENT;
-    if (ioctl_errno == EBUSY) {
-        set_method(method, method_len, "cd0-toc-ebusy");
-        return DISC_PRESENT;
+    if (mount_status == 0 || commanded == BD_OFF) {
+        info->state = DISC_ABSENT;
+        copy_trunc(info->method, sizeof(info->method),
+                   commanded == BD_OFF ? "drive-off-mnt-empty" : "mnt-empty");
+        return;
     }
-    if (mount_status == 0) {
-        log_msg(LOG_WARN, "CDIOREADTOCHEADER errno=%d; /mnt/disc readable and empty, treating disc as absent",
-                ioctl_errno);
-        return DISC_ABSENT;
-    }
-    log_msg(LOG_WARN, "CDIOREADTOCHEADER errno=%d and /mnt/disc unreadable; disc state unknown",
-            ioctl_errno);
-    return DISC_UNKNOWN;
+    info->state = DISC_UNKNOWN;
+    snprintf(info->method, sizeof(info->method), "unreadable open_errno=%d ioctl_errno=%d",
+             open_errno, ioctl_errno);
 }
 
 disc_state_t disc_probe(char *disc_title, size_t disc_title_len) {
-    return disc_probe_detail(disc_title, disc_title_len, NULL, 0);
+    disc_info_t info;
+
+    disc_probe_info(&info);
+    if (disc_title && disc_title_len)
+        copy_trunc(disc_title, disc_title_len, info.title);
+    return info.state;
 }
 
 int game_detect(char *title_out, size_t title_len, char *seen, size_t seen_len) {

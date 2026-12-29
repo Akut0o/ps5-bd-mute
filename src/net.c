@@ -165,13 +165,16 @@ void net_handle_command(const char *cmd, char *reply, size_t reply_len) {
         bd_set_power(1);
         snprintf(reply, reply_len, "OK BD=ON\n");
     } else if (!strcasecmp(cmd, "BD_OFF") || !strcasecmp(cmd, "OFF")) {
-        disc_state_t disc;
-        char disc_title[TITLE_ID_LEN];
+        disc_info_t disc;
 
-        disc = disc_probe(disc_title, sizeof(disc_title));
-        if (disc != DISC_ABSENT && !g_config.allow_mute_with_disc) {
-            log_msg(LOG_WARN, "refusing BD_OFF because a disc is present or unknown");
-            snprintf(reply, reply_len, "ERR disc present; drive left ON\n");
+        disc_probe_info(&disc);
+        if (disc_guard_blocks(g_config.disc_guard, &disc, g_runtime.title_id)) {
+            log_msg(LOG_WARN, "refusing BD_OFF disc=%s disc_title=%s method=%s guard=%s",
+                    disc_state_name(disc.state),
+                    disc.title[0] ? disc.title : "-",
+                    disc.method,
+                    disc_guard_name(g_config.disc_guard));
+            snprintf(reply, reply_len, "ERR disc guard; drive left ON\n");
             return;
         }
         pthread_mutex_lock(&g_state_mutex);

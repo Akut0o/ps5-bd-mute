@@ -1,5 +1,21 @@
 # Changelog
 
+## v2.0.2 — 2026-12-29
+
+The 13.42 retest showed `PPSA07925` running while `/mnt/disc` had files, so
+v2.0.1 skipped mute with `reason=skip mute: disc present`. The owner confirmed
+that disc game is supposed to mute after launch, which is what v1 did.
+
+- Default `disc_guard` is `off`. After the delay, a running game mutes the
+  drive even when a disc is inserted.
+- `title` and `strict` remain available for a game that keeps reading the disc.
+  A blacklist entry is the per-title option.
+- The drive is turned back on when the game exits, on rest mode, and when the
+  daemon stops, so the next disc game can start.
+- Decision logs are written only when the state or reason changes. Debug mode
+  adds a heartbeat at most every 60 seconds. The decision line includes the
+  disc title when one was read.
+
 ## v2.0.1 — 2026-12-29
 
 Hardware report on firmware 13.42: the payload started, but a game never

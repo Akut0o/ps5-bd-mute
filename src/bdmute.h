@@ -12,7 +12,7 @@
 #include <stdio.h>
 #include <time.h>
 
-#define BD_MUTE_VERSION          "2.0.1"
+#define BD_MUTE_VERSION          "2.0.2"
 #define BD_MUTE_SDK_COMMIT       "ca939c8d983adfce23df9d58d803695452424e3b"
 #define BD_MUTE_SDK_LABEL        "ps5-payload-sdk master ca939c8 (post-v0.50, 14.42 offsets)"
 
@@ -48,6 +48,19 @@ typedef enum {
 } disc_state_t;
 
 typedef enum {
+    DISC_GUARD_OFF    = 0,
+    DISC_GUARD_TITLE  = 1,
+    DISC_GUARD_STRICT = 2
+} disc_guard_t;
+
+typedef struct {
+    disc_state_t state;
+    int          media_confirmed; /* 1 if /dev/cd0 reported media */
+    char         title[TITLE_ID_LEN];
+    char         method[96];
+} disc_info_t;
+
+typedef enum {
     BD_UNKNOWN = -1,
     BD_ON      = 0,
     BD_OFF     = 1
@@ -63,8 +76,9 @@ typedef struct {
     int  delay_after_game_start_sec;
     int  idle_timer_sec;          /* 0 = disabled; home-screen spin-down */
     int  restore_debounce_sec;
-    int  never_mute_if_disc;      /* default 1 */
-    int  allow_mute_with_disc;    /* default 0; overrides never_mute_if_disc */
+    int  never_mute_if_disc;      /* legacy; mapped onto disc_guard */
+    int  allow_mute_with_disc;    /* legacy; 1 maps to disc_guard=off */
+    int  disc_guard;              /* DISC_GUARD_* ; default off, like v1 */
     int  whitelist_mode;          /* 1 = only mute titles in whitelist */
     int  silent;
     int  debug;
@@ -161,8 +175,9 @@ int  bd_get_power(bd_state_t *out);
 int  bd_get_power_raw(uint8_t *raw);
 int  bd_restore_on_best_effort(void);
 disc_state_t disc_probe(char *disc_title, size_t disc_title_len);
-disc_state_t disc_probe_detail(char *disc_title, size_t disc_title_len,
-                               char *method, size_t method_len);
+void disc_probe_info(disc_info_t *info);
+int  disc_guard_blocks(int mode, const disc_info_t *disc, const char *running_title);
+const char *disc_guard_name(int mode);
 const char *disc_state_name(disc_state_t state);
 const char *bd_state_name(bd_state_t state);
 int  game_detect(char *title_out, size_t title_len, char *seen, size_t seen_len);

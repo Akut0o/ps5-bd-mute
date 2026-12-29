@@ -58,12 +58,8 @@ static int title_allowed_to_mute(const char *title_id) {
     return 1;
 }
 
-static int disc_blocks_mute(disc_state_t disc) {
-    if (g_config.allow_mute_with_disc)
-        return 0;
-    if (!g_config.never_mute_if_disc)
-        return 0;
-    return disc != DISC_ABSENT;
+static int disc_blocks_mute(const disc_info_t *disc, const char *running_title) {
+    return disc_guard_blocks(g_config.disc_guard, disc, running_title);
 }
 
 static void set_runtime_observe(int game, const char *title, disc_state_t disc) {
@@ -142,13 +138,18 @@ int main(void) {
     }
 
     if (g_config.boot_mute) {
-        disc_state_t disc = disc_probe(NULL, 0);
-        if (disc == DISC_ABSENT) {
+        disc_info_t boot_disc;
+        disc_probe_info(&boot_disc);
+        if (!disc_blocks_mute(&boot_disc, "")) {
             bd_set_power(0);
             g_runtime.force_off = g_config.keep_off_when_idle;
             notify_toast("BD-Mute: boot mute, drive off");
         } else {
-            log_msg(LOG_WARN, "boot mute skipped because a disc is present or unknown");
+            log_msg(LOG_WARN, "boot mute skipped disc=%s title=%s method=%s guard=%s",
+                    disc_state_name(boot_disc.state),
+                    boot_disc.title[0] ? boot_disc.title : "-",
+                    boot_disc.method,
+                    disc_guard_name(g_config.disc_guard));
             bd_set_power(1);
         }
     }
@@ -156,19 +157,17 @@ int main(void) {
     snprintf(start_msg, sizeof(start_msg),
              "BD-Mute v%s started on firmware %s", BD_MUTE_VERSION, fw_str);
     notify_toast(start_msg);
-    log_msg(LOG_INFO, "config delay=%ds idle_timer=%ds disc_guard=%d whitelist_mode=%d silent=%d",
+    log_msg(LOG_INFO, "config delay=%ds idle_timer=%ds disc_guard=%s whitelist_mode=%d silent=%d",
             g_config.delay_after_game_start_sec, g_config.idle_timer_sec,
-            g_config.never_mute_if_disc, g_config.whitelist_mode, g_config.silent);
+            disc_guard_name(g_config.disc_guard), g_config.whitelist_mode, g_config.silent);
 
     net_start();
 
     while (g_running) {
         char title[TITLE_ID_LEN];
         char seen[256];
-        char disc_title[TITLE_ID_LEN];
-        char disc_method[96];
+        disc_info_t disc;
         int is_game;
-        disc_state_t disc;
         int auto_on;
         int paused;
         int force_off;
@@ -190,15 +189,21 @@ int main(void) {
         }
 
         is_game = game_detect(title, sizeof(title), seen, sizeof(seen));
-        disc = disc_probe_detail(disc_title, sizeof(disc_title),
-                                 disc_method, sizeof(disc_method));
-        set_runtime_observe(is_game, is_game ? title : "", disc);
+        if (g_config.disc_guard == DISC_GUARD_OFF) {
+            memset(&disc, 0, sizeof(disc));
+            disc.state = DISC_ABSENT;
+            copy_trunc(disc.method, sizeof(disc.method), "guard-off");
+        } else {
+            disc_probe_info(&disc);
+        }
+        set_runtime_observe(is_game, is_game ? title : "", disc.state);
 
-        if (disc != last_disc) {
-            log_msg(LOG_INFO, "disc state %s method=%s title=%s",
-                    disc_state_name(disc), disc_method,
-                    disc_title[0] ? disc_title : "-");
-            last_disc = disc;
+        if (disc.state != last_disc) {
+            log_msg(LOG_INFO, "disc state %s method=%s disc_title=%s media=%d",
+                    disc_state_name(disc.state), disc.method,
+                    disc.title[0] ? disc.title : "-",
+                    disc.media_confirmed);
+            last_disc = disc.state;
         }
         if (is_game != last_game) {
             log_msg(LOG_INFO, "game %s title=%s seen=%s",
@@ -216,15 +221,15 @@ int main(void) {
         pthread_mutex_unlock(&g_state_mutex);
 
         /* Disc insert or unknown disc while muted: restore immediately. */
-        if (disc_blocks_mute(disc) && bd == BD_OFF) {
+        if (disc_blocks_mute(&disc, is_game ? title : "") && bd == BD_OFF) {
             want_on = 1;
-            reason = "disc present or unknown, drive restored";
+            reason = "disc guard, drive restored";
         }
 
         if (force_on) {
             want_on = 1;
             reason = "manual force on";
-        } else if (force_off && !disc_blocks_mute(disc)) {
+        } else if (force_off && !disc_blocks_mute(&disc, is_game ? title : "")) {
             want_off = 1;
             reason = "manual/boot force off";
         } else if (!auto_on || paused) {
@@ -239,37 +244,26 @@ int main(void) {
             no_game_since = 0;
             if (!last_game) {
                 game_seen_at = now;
-                log_msg(LOG_INFO, "delay start title=%s delay=%ds disc=%s method=%s",
+                log_msg(LOG_INFO, "delay start title=%s delay=%ds disc=%s disc_title=%s method=%s",
                         title[0] ? title : "-",
                         g_config.delay_after_game_start_sec,
-                        disc_state_name(disc), disc_method);
+                        disc_state_name(disc.state),
+                        disc.title[0] ? disc.title : "-",
+                        disc.method);
             }
             last_game = 1;
 
-            if (disc_blocks_mute(disc)) {
+            if (disc_blocks_mute(&disc, title)) {
                 want_on = 1;
-                reason = (disc == DISC_PRESENT) ?
-                         "skip mute: disc present" :
-                         "skip mute: disc state unknown";
+                reason = "skip mute: disc guard";
             } else if (!title_allowed_to_mute(title)) {
                 want_on = 1;
                 reason = "skip mute: title excluded by whitelist/blacklist";
-            } else if (disc_title[0] && title[0] &&
-                       !strcasecmp(disc_title, title) &&
-                       !g_config.allow_mute_with_disc) {
-                want_on = 1;
-                reason = "skip mute: running game matches inserted disc";
             } else if ((now - game_seen_at) < g_config.delay_after_game_start_sec) {
                 reason = "skip mute: delay after game start";
-                log_msg(LOG_INFO, "delay waiting title=%s elapsed=%lds of %ds",
-                        title[0] ? title : "-",
-                        (long)(now - game_seen_at),
-                        g_config.delay_after_game_start_sec);
             } else {
                 want_off = 1;
-                reason = "delay expired, mute digital game";
-                log_msg(LOG_INFO, "delay expired title=%s disc=%s method=%s",
-                        title[0] ? title : "-", disc_state_name(disc), disc_method);
+                reason = "delay expired, mute game";
             }
         } else {
             last_game = 0;
@@ -281,10 +275,10 @@ int main(void) {
 
             if (g_config.idle_timer_sec > 0 &&
                 (now - idle_since) >= g_config.idle_timer_sec &&
-                !disc_blocks_mute(disc)) {
+                !disc_blocks_mute(&disc, "")) {
                 want_off = 1;
                 reason = "idle timer elapsed";
-            } else if (g_config.keep_off_when_idle && !disc_blocks_mute(disc)) {
+            } else if (g_config.keep_off_when_idle && !disc_blocks_mute(&disc, "")) {
                 want_off = 1;
                 reason = "keep_off_when_idle";
             } else if ((now - no_game_since) >= g_config.restore_debounce_sec) {
@@ -293,17 +287,33 @@ int main(void) {
             }
         }
 
-        log_msg(LOG_INFO,
-                "decision game=%d title=%s disc=%s method=%s commanded=%s getter=%s/%u auto=%d paused=%d want_off=%d want_on=%d reason=%s",
-                is_game,
-                title[0] ? title : "-",
-                disc_state_name(disc),
-                disc_method,
-                bd_state_name(bd),
-                g_runtime.bd_getter_ok ? bd_state_name(g_runtime.bd_getter) : "n/a",
-                (unsigned)g_runtime.bd_getter_raw,
-                auto_on, paused, want_off, want_on,
-                reason ? reason : "-");
+        {
+            static char last_decision[256];
+            static time_t last_heartbeat = 0;
+            char decision[256];
+
+            snprintf(decision, sizeof(decision),
+                     "decision game=%d title=%s disc=%s disc_title=%s method=%s media=%d commanded=%s getter=%s/%u auto=%d paused=%d want_off=%d want_on=%d guard=%s reason=%s",
+                     is_game,
+                     title[0] ? title : "-",
+                     disc_state_name(disc.state),
+                     disc.title[0] ? disc.title : "-",
+                     disc.method,
+                     disc.media_confirmed,
+                     bd_state_name(bd),
+                     g_runtime.bd_getter_ok ? bd_state_name(g_runtime.bd_getter) : "n/a",
+                     (unsigned)g_runtime.bd_getter_raw,
+                     auto_on, paused, want_off, want_on,
+                     disc_guard_name(g_config.disc_guard),
+                     reason ? reason : "-");
+            if (strcmp(last_decision, decision) != 0) {
+                copy_trunc(last_decision, sizeof(last_decision), decision);
+                log_msg(LOG_INFO, "%s", decision);
+            } else if (g_config.debug && (now - last_heartbeat) >= 60) {
+                last_heartbeat = now;
+                log_msg(LOG_DEBUG, "heartbeat %s", decision);
+            }
+        }
 
         if (want_on && bd != BD_ON) {
             if (bd_set_power(1) == 0) {

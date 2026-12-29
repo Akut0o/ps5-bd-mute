@@ -1,4 +1,4 @@
-# PS5 BD-Mute v2.0.1
+# PS5 BD-Mute v2.0.2
 # Pinned SDK: ps5-payload-dev/sdk ca939c8d983adfce23df9d58d803695452424e3b
 # See README.md and scripts/install-sdk.sh
 
@@ -13,7 +13,7 @@ else
 endif
 
 TARGET   := bd-mute.elf
-SRC      := src/main.c src/log.c src/config.c src/platform.c src/net.c
+SRC      := src/main.c src/log.c src/config.c src/platform.c src/net.c src/guard.c
 OBJ      := $(SRC:.c=.o)
 
 CFLAGS   := -O2 -Wall -Wextra -Werror -Isrc

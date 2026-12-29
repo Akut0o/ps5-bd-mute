@@ -1,4 +1,4 @@
-# PS5 BD-Mute v2.0.1 configuration
+# PS5 BD-Mute v2.0.2 configuration
 # Copy to /data/bd-mute/config.ini on the console.
 # The daemon writes this default file on first start if it is missing.
 
@@ -9,11 +9,9 @@ delay_after_game_start_sec = 15
 # Optional home-screen spin-down. 0 disables it.
 idle_timer_sec = 0
 restore_debounce_sec = 2
-# Never power the drive down while a disc is inserted or disc state is unknown.
-never_mute_if_disc = 1
-# Dangerous override. Leave at 0 unless a disc-installed game is fully copied
-# and you accept the crash risk.
-allow_mute_with_disc = 0
+# off = default, same as v1: mute after the delay even for a disc game.
+# title / strict = opt-in, only for a game that keeps reading the disc.
+disc_guard = off
 # If 1, only titles listed under [whitelist] can trigger mute.
 whitelist_mode = 0
 boot_mute = 0
