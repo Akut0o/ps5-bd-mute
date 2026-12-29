@@ -1,0 +1,45 @@
+# PS5 BD-Mute v2.0.2 configuration
+# Copy to /data/bd-mute/config.ini on the console.
+# The daemon writes this default file on first start if it is missing.
+
+[general]
+auto_mute = 1
+# Wait this many seconds after a game starts before powering the drive down.
+delay_after_game_start_sec = 15
+# Optional home-screen spin-down. 0 disables it.
+idle_timer_sec = 0
+restore_debounce_sec = 2
+# off = default, same as v1: mute after the delay even for a disc game.
+# title / strict = opt-in, only for a game that keeps reading the disc.
+disc_guard = off
+# If 1, only titles listed under [whitelist] can trigger mute.
+whitelist_mode = 0
+boot_mute = 0
+keep_off_when_idle = 0
+poll_interval_sec = 1
+
+[notify]
+silent = 0
+
+[log]
+debug = 0
+max_kb = 256
+keep_files = 3
+
+[network]
+# Legacy text protocol, compatible with v1.1.1. Bound to all interfaces.
+tcp_enable = 1
+tcp_port = 9033
+tcp_bind = 0.0.0.0
+# Optional HTTP API for Home Assistant. Off by default.
+http_enable = 0
+http_port = 9034
+http_bind = 0.0.0.0
+
+[blacklist]
+# Games listed here never trigger auto-mute.
+# CUSA12345
+
+[whitelist]
+# Used when whitelist_mode = 1, or whenever this list is non-empty.
+# PPSA67890
